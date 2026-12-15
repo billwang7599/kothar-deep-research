@@ -2,13 +2,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, onTestFinished } from 'vitest'
-import type { ExtensionHost, ExtensionView } from '@kothar/extension-api'
+import type { Extension, ExtensionHost, ExtensionView } from '@kothar/extension-api'
 import { createFakeAdapter } from '@kothar/core/fake'
 import { startCore } from '@kothar/core/main'
 import type { ClientMessage, CoreMessage } from '@kothar/core/shared'
 import { sandboxingMachine } from '@kothar/core/test-machine'
 import { until } from '@kothar/core/test-wait'
-import home from '../home/index.ts'
+import home from './test-home.ts'
 import { createDeepResearchExtension } from './index.ts'
 
 const cleanups: (() => void | Promise<void>)[] = []
@@ -16,8 +16,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** A core with Deep Research and Home on the fake engine, for driving the Research popup and the report dock. */
-export async function start() {
+/** A core with Deep Research and Home (and more, when given) on the fake engine, for driving the Research popup and the report dock. */
+export async function start(more: Extension[] = []) {
   const garage = realpathSync(mkdtempSync(join(tmpdir(), 'kothar-research-')))
   const env = { KOTHAR_ENGINE: 'fake', KOTHAR_GARAGE: garage, KOTHAR_WORK: join(garage, 'work'), KOTHAR_PORT: '0' }
   let host: ExtensionHost | undefined
@@ -27,7 +27,7 @@ export async function start() {
     host = context.host
     return onStart(context)
   }
-  const kothar = await startCore({ env, adapters: [createFakeAdapter([], 0)], extensions: [extension, home], machine: sandboxingMachine })
+  const kothar = await startCore({ env, adapters: [createFakeAdapter([], 0)], extensions: [extension, home, ...more], machine: sandboxingMachine })
   cleanups.push(async () => {
     await kothar.close(true)
     rmSync(garage, { recursive: true, force: true })

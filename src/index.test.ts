@@ -9,8 +9,8 @@ import { sandboxingMachine } from '@kothar/core/test-machine'
 import { until } from '@kothar/core/test-wait'
 import { afterEach, describe, expect, it } from 'vitest'
 import { inZone } from './test-core.ts'
-import home from '../home/index.ts'
-import { createPlanExtension } from '../plan/index.ts'
+import home from './test-home.ts'
+import { createPlanExtension } from '@kothar/extensions/plan/index.ts'
 import { createDeepResearchExtension, PLAN_SCHEMA, WRITE_SCHEMA, type Outcome } from './index.ts'
 
 const cleanups: (() => void | Promise<void>)[] = []
