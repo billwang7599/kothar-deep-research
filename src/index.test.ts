@@ -833,15 +833,11 @@ describe('default depth', () => {
   it('is Quick, with what deeper runs cost in its hint', () => {
     expect(depth.default).toBe('quick')
     expect(depth.hint).toMatch(/^Deeper runs use more of your plan's limits/)
-    expect(research.settingsVersion).toBe(1)
   })
 
-  it('keeps Standard for an install from before, saved or not, and leaves a saved depth and spaces alone', () => {
-    const migrate = research.migrateSettings!
-    expect(migrate({}, 0, {})).toEqual({ depth: 'standard' })
-    expect(migrate({ askFirst: false }, 0, {})).toEqual({ askFirst: false, depth: 'standard' })
-    expect(migrate({ depth: 'thorough' }, 0, {})).toEqual({ depth: 'thorough' })
-    expect(migrate({}, 0, { spaceId: 's' })).toEqual({})
-    expect(migrate({}, 1, {})).toEqual({})
+  it('has no settings migration, so installing it from the Marketplace starts a new install at Quick', () => {
+    // The one that kept Standard for installs from before ran while Research came with Kothar and saved their depth.
+    expect(research.settingsVersion).toBeUndefined()
+    expect(research.migrateSettings).toBeUndefined()
   })
 })

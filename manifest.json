@@ -1,7 +1,7 @@
 {
   "id": "deep-research",
   "name": "Research",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Kothar",
   "description": "Long, multi-source research that ends in a cited report. Subagents search and read the web; every claim in the report is backed by a quote found on its page.",
   "api": 1,

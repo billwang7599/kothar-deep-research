@@ -914,11 +914,8 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
     ],
     // Version 1 made Quick the default depth for new installs. An existing install with no depth saved keeps Standard,
     // the default it had (a new install starts at version 1, so it never migrates).
-    settingsVersion: 1,
-    migrateSettings(saved, from, where) {
-      if (from >= 1 || where.spaceId !== undefined || 'depth' in saved) return saved
-      return { ...saved, depth: 'standard' }
-    },
+    // No settings migration: the one that kept Standard for installs from before Quick was the default ran while
+    // Research came with Kothar, and saved its depth. Installed from the Marketplace, a new install starts at Quick.
     settings: [
       {
         key: 'depth',
