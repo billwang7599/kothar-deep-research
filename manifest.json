@@ -5,5 +5,5 @@
   "author": "Kothar",
   "description": "Long, multi-source research that ends in a cited report. Subagents search and read the web; every claim in the report is backed by a quote found on its page.",
   "api": 1,
-  "uses": ["commands","events","files","instructions","memory","models","network","panels","readChats","sendMessages","settings","tools","transforms"]
+  "uses": ["chatFiles","commands","events","files","instructions","models","network","panels","readChats","sendMessages","settings","tools","transforms"]
 }
