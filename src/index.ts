@@ -20,11 +20,12 @@ export * from './store.ts'
 
 // Deep Research: a long, multi-source investigation that ends in a cited report. An agent starts one with the
 // deep_research tool, and so does the user, by turning on the composer's Deep research chip (their next messages go to
-// the tool) or with New research in the Research popup. A plan of sub-questions waits for the user's go-ahead on the chat's bar; then each
-// sub-question goes to a worker (a quiet child chat, on the Searching models) that searches and reads the web and
-// returns findings with exact quotes. Kothar fetches each page itself and keeps a finding only if its quote is there.
-// After a follow-up round or two on the gaps, the report is written from the kept findings only, with numbered
-// citations made here from them, and saved as an artifact, else a note, else a file.
+// the tool) or with New research in the Research popup. A plan of sub-questions waits for the user's go-ahead, on the
+// chat's bar while a turn waits on it, else in the run's card; then each sub-question goes to a subagent (a quiet child
+// chat, on the Searching models) that searches and reads the web and returns findings with exact quotes. Kothar
+// fetches each page itself and keeps a finding only if its quote is there. After a follow-up round or two on the gaps,
+// the report is written from the kept findings only, with numbered citations made here from them, and saved as an
+// artifact, else a note, else a file.
 // Each run shows in the chat as a live card (a note view): the plan to approve or edit, its progress with Stop, then a
 // link to the report, which opens beside the chat. Research (a launcher, ⌘⇧D) is a popup that lists this space's runs,
 // or every space's, and reads a finished one's report beside the list.
@@ -439,9 +440,12 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
     // Over: the link to its report, or why there's none.
     const report = store?.readReport(run.spaceId, run.id)
     const sources = sourceCount(run)
-    const badge: ExtensionView = report
-      ? { type: 'badge', text: run.partial ? 'Partial report' : 'Report', tone: run.partial ? 'warning' : 'success' }
-      : { type: 'badge', text: PHASE_LABELS[run.phase], tone: run.phase === 'failed' ? 'error' : 'muted' }
+    // A whole report needs no badge: Open report beside it says it. A partial one says so, and no report says why.
+    const badge: ExtensionView[] = report
+      ? run.partial
+        ? [{ type: 'badge', text: 'Partial report', tone: 'warning' }]
+        : []
+      : [{ type: 'badge', text: PHASE_LABELS[run.phase], tone: run.phase === 'failed' ? 'error' : 'muted' }]
     const link = run.error ? settingsLinkOf(run.error) : undefined
     return {
       type: 'stack',
@@ -451,7 +455,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
           type: 'row',
           justify: 'between',
           children: [
-            { type: 'row', children: [badge, { type: 'text', text: `${sources} source${sources === 1 ? '' : 's'} · ${duration(run)}`, small: true, tone: 'muted' }] },
+            { type: 'row', children: [...badge, { type: 'text', text: `${sources} source${sources === 1 ? '' : 's'} · ${duration(run)}`, small: true, tone: 'muted' }] },
             {
               type: 'row',
               justify: 'end',
@@ -622,7 +626,8 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
         {
           type: 'form',
           key: `new-${spaceId}`,
-          fields: [{ name: 'question', label: 'What should be researched?', placeholder: 'Such as: How do heat pumps compare with gas boilers on running cost in the UK?', rows: 4 }],
+          // The user just asked for this form, so the cursor waits in the question.
+          fields: [{ name: 'question', label: 'What should be researched?', placeholder: 'Such as: How do heat pumps compare with gas boilers on running cost in the UK?', rows: 4, autofocus: true }],
           submit: { label: 'Research', action: 'start-new' },
           cancel: { label: 'Cancel', action: { name: 'back' } },
         },

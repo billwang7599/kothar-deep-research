@@ -587,6 +587,8 @@ describe('Research in the chat', () => {
     await t.handle({ type: 'extension.panel.action', chatId: space, extension: 'deep-research', panel: 'history', action: { name: 'compose' } })
     await t.handle({ type: 'extension.panel.get', chatId: space, extension: 'deep-research', panel: 'history' })
     await until(() => panelView(t, space, 'history').includes('What should be researched?'))
+    // The user asked for the form, so its question box takes the cursor.
+    expect(panelView(t, space, 'history')).toMatch(/"name":"question"[^}]*"autofocus":true/)
     await t.handle({ type: 'extension.panel.action', chatId: space, extension: 'deep-research', panel: 'history', action: { name: 'depth', value: 'quick' } })
     await t.handle({ type: 'extension.panel.action', chatId: space, extension: 'deep-research', panel: 'history', action: { name: 'start-new', value: { question: 'Greek letters?' } } })
     expect(t.messages).toContainEqual(expect.objectContaining({ type: 'extension.panel.close', chatId: space, panel: 'history' }))
@@ -612,7 +614,9 @@ describe('Research in the chat', () => {
     t.hold.releaseWorkers.shift()!()
     await until(async () => (await card(t, space, runId)).includes('Open report'))
     const done = await card(t, space, runId)
-    expect(done).toContain('"text":"Report"')
+    // A whole report gets no badge; Open report says it.
+    expect(done).not.toContain('"text":"Report"')
+    expect(done).not.toContain('"type":"badge"')
     expect(done).not.toContain('"label":"Stop"')
     // The link opens the report beside the chat.
     await act(t, space, runId, { name: 'report' })
