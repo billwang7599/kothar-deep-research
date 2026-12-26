@@ -90,11 +90,14 @@ function setup(options: Options = {}) {
     refresh: () => {},
     note: (_chatId: string, text: string, opts?: { card?: unknown }) => void notes.push({ text, card: opts?.card }),
     interrupt: () => {},
+    chat: (id: string) => ({ id, keepsContext: true }),
     chatStorage: () => storageAt(chatDir, 'chat'),
     async callTool(_chatId: string, name: string, input: Record<string, unknown>) {
+      const extension = { list_artifacts: 'create_artifact', list_notes: 'write_note' }[name]
+      if (extension && options.tools?.includes(extension as 'write_note')) return []
       if (!(options.tools ?? []).includes(name as 'write_note')) throw new Error(`No tool "${name}" is on for Space`)
       calls.push({ name, input })
-      return name === 'create_artifact' ? { id: 'research-q', title: input.title } : { saved: { name: input.name } }
+      return name === 'create_artifact' ? { name: 'research-q', title: input.title, version: 1 } : { saved: { name: input.name } }
     },
   } as unknown as ExtensionHost
   const store = openStore({ own: storageAt(join(dir, 'ext'), 'storage'), space: () => storageAt(chatDir, 'chat'), every: () => [] })
@@ -291,7 +294,7 @@ describe('where the report goes', () => {
     const outcome = await t.begin().done
     expect(t.calls.map((c) => c.name)).toEqual(['create_artifact'])
     expect(t.calls[0]!.input).toMatchObject({ type: 'markdown', title: 'Greek letters?', content: expect.stringContaining('# Greek letters?') })
-    expect(outcome.report).toEqual({ kind: 'artifact', title: 'Greek letters?', ref: 'research-q' })
+    expect(outcome.report).toEqual({ kind: 'artifact', title: 'Greek letters?', ref: 'research-q', version: 1 })
   })
 
   it('is a note when only Notes is on', async () => {

@@ -165,6 +165,7 @@ export function reportFor(outcome: Outcome, run: Pick<Run, 'id' | 'question'>): 
   if (outcome.sources !== undefined) lines.push(`Sources cited: ${outcome.sources}.`)
   const place = outcome.report
   if (place) lines.push(place.kind === 'file' ? `Report saved as the file ${place.ref}` : `Report saved as the ${place.kind} “${place.title}”.`)
+  if (place?.instead) lines.push(place.instead)
   if (outcome.error) lines.push(outcome.error)
   if (outcome.summary) lines.push('', 'Summary:', outcome.summary)
   lines.push('', 'Tell the user what it found and where the report is.')
@@ -358,10 +359,9 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
 
   const placeText = (run: Run) => {
     if (!run.report) return undefined
-    const { kind, title, ref } = run.report
-    if (kind === 'artifact') return `Saved as the artifact “${title}”.`
-    if (kind === 'note') return `Saved as the note “${title}”.`
-    return `Saved as ${ref}.`
+    const { kind, title, ref, instead } = run.report
+    const saved = kind === 'file' ? `Saved as ${ref}.` : `Saved as the ${kind} “${title}”.`
+    return instead ? `${saved} ${instead}` : saved
   }
 
   const subDot = (run: Run, sub: number): ExtensionListItem['dot'] => {

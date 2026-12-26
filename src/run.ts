@@ -12,8 +12,8 @@ import {
   type Finding,
   type Synthesis,
 } from './report.ts'
+import { reportSaver } from './place.ts'
 import { ACTIVE, DEPTH_LIMITS, type Depth, type Plan, type ReportPlace, type Run, type StartedBy, type Store } from './store.ts'
-import { titleOf } from './title.ts'
 
 export const MIN_SUBS = 3
 export const MAX_SUBS = 8
@@ -178,6 +178,7 @@ export function workerPrompt(run: Run, sub: number, text: PromptText = (key) => 
 
 export function openResearch(ports: Ports) {
   const { host, store } = ports
+  const place = reportSaver(host, store)
   // waitOn: the chat whose bar may show its plan, while it waits.
   type Live = { run: Run; abort: AbortController; stopped?: string; decide?: (decision: Decision) => void; waitOn?: string; pages: Map<string, Promise<string | undefined>> }
   const live = new Map<string, Live>()
@@ -382,34 +383,6 @@ export function openResearch(ports: Ports) {
       timeoutMs: WRITE_TIMEOUT_MS,
     })
     return checkSynthesis(parseJson(text), run.findings)
-  }
-
-  // Saves the report: as an artifact if the Artifacts extension is on for the space, else a note if Notes is, else a
-  // file in the space's chat folder.
-  const place = async (run: Run, markdown: string, description: string): Promise<ReportPlace> => {
-    const title = titleOf(run.question)
-    try {
-      const made = (await host.callTool(run.spaceId, 'create_artifact', { title, type: 'markdown', content: markdown, description: short(description, 200) })) as {
-        id?: string
-        title?: string
-      }
-      return { kind: 'artifact', title: made?.title ?? title, ref: made?.id ?? title }
-    } catch {
-      // No Artifacts here: try Notes.
-    }
-    try {
-      const name = titleOf(run.question.replace(/[\\/:*?"<>|#^[\]]/g, ' ')) || 'Research'
-      const saved = (await host.callTool(run.spaceId, 'write_note', { name, body: markdown, description: short(description, 200), scope: 'space' })) as {
-        saved?: { name?: string }
-      }
-      return { kind: 'note', title: saved?.saved?.name ?? name, ref: saved?.saved?.name ?? name }
-    } catch {
-      // No Notes either: a file.
-    }
-    const name = `research/${run.id}.md`
-    const storage = host.chatStorage(run.spaceId)
-    storage.write(name, markdown)
-    return { kind: 'file', title, ref: `${storage.dir}/${name}` }
   }
 
   // Writes and saves the report from what was found, and ends the run.
