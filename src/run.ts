@@ -7,6 +7,8 @@ import {
   plainSynthesis,
   pageText,
   parseFindings,
+  PDF_DROPPED,
+  PdfPage,
   quoteFound,
   writeReport,
   type Finding,
@@ -115,6 +117,7 @@ export const TEXT = {
   workerHow: [
     '- Use your web search and web fetch tools first. Use a browser only when a page can’t be read otherwise (it needs JavaScript). Don’t sign in to anything, fill in forms or buy anything.',
     '- Read the pages themselves, not only search snippets. Prefer primary and authoritative sources, and recent ones where it matters.',
+    '- Quote web pages, not PDFs: Kothar can’t read a PDF to check a quote, so a finding from one is dropped. When a PDF has the answer, look for a web page that says the same.',
   ].join('\n'),
   workerReply: [
     'Reply with only this block, nothing before or after it:',
@@ -180,7 +183,9 @@ export function openResearch(ports: Ports) {
   const { host, store } = ports
   const place = reportSaver(host, store)
   // waitOn: the chat whose bar may show its plan, while it waits.
-  type Live = { run: Run; abort: AbortController; stopped?: string; decide?: (decision: Decision) => void; waitOn?: string; pages: Map<string, Promise<string | undefined>> }
+  type Live = { run: Run; abort: AbortController; stopped?: string; decide?: (decision: Decision) => void; waitOn?: string; pages: Map<string, Promise<Page>> }
+  // A page's text, or why it has none to check a quote against.
+  type Page = { text: string } | { problem: string }
   const live = new Map<string, Live>()
   // Which run each chat's plan bar asks about. A chat has one bar per extension, so a second plan waiting on the same
   // chat takes it over; an answer then goes to the run the bar asked about, and only that run ends the bar.
@@ -272,20 +277,21 @@ export function openResearch(ports: Ports) {
       if (!page) {
         page = ports.fetchPage(item.url, entry.abort.signal).then(
           ({ body, contentType }) => {
+            if (body.startsWith('%PDF-')) return { problem: PDF_DROPPED }
             const { text, title } = pageText(body, contentType)
             if (title) titles.set(item.url, title)
-            return text
+            return { text }
           },
-          () => undefined,
+          (error) => ({ problem: error instanceof PdfPage ? PDF_DROPPED : 'the page couldn’t be fetched to check the quote' }),
         )
         entry.pages.set(item.url, page)
       }
-      const text = await page
-      if (text === undefined) {
-        finding.dropped = 'the page couldn’t be fetched to check the quote'
+      const read = await page
+      if ('problem' in read) {
+        finding.dropped = read.problem
         continue
       }
-      if (!quoteFound(item.quote, text)) {
+      if (!quoteFound(item.quote, read.text)) {
         finding.dropped = 'the quote isn’t on the page'
         continue
       }
@@ -406,7 +412,8 @@ export function openResearch(ports: Ports) {
       sources: run.sources,
       ...(run.partial && { partial: run.partial }),
       droppedPoints: checked.dropped,
-      droppedFindings: run.findings.filter((f) => !f.verified).length,
+      droppedFindings: run.findings.filter((f) => !f.verified && f.dropped !== PDF_DROPPED).length,
+      droppedPdfs: run.findings.filter((f) => f.dropped === PDF_DROPPED).length,
     })
     store.saveReport(run, markdown)
     run.summary = summary
@@ -502,9 +509,10 @@ export function openResearch(ports: Ports) {
       if (!entry) throw new Error('No such research is running')
       const { run } = entry
       try {
-        run.plan = await makePlan(run)
-        run.subQuestions = [...run.plan.subQuestions]
-        if (entry.stopped) return cancel(entry)
+        const plan = await Promise.race([makePlan(run), aborted(entry.abort.signal)])
+        if (!plan || entry.stopped) return cancel(entry)
+        run.plan = plan
+        run.subQuestions = [...plan.subQuestions]
         if (options.askFirst) {
           const decision = await approval(entry, options.waitOn)
           if (!decision.start) return cancel(entry)
@@ -539,7 +547,7 @@ export function openResearch(ports: Ports) {
       const entry = barred ? live.get(barred) : undefined
       return entry?.decide ? entry.run : undefined
     },
-    /** Stops a run: workers are stopped and the report is written from what was found, marked partial. */
+    /** Stops a run: workers are stopped and the report is written from what was found, marked partial. One still planning just ends. */
     stop(runId: string, why = 'You stopped it.') {
       const entry = live.get(runId)
       if (!entry || entry.stopped) return false
@@ -574,6 +582,13 @@ export function openResearch(ports: Ports) {
     return { status: 'cancelled', question: run.question, run: run.id }
   }
 }
+
+// Settles when the signal aborts, for not waiting on what can't be called off.
+const aborted = (signal: AbortSignal) =>
+  new Promise<undefined>((resolve) => {
+    if (signal.aborted) resolve(undefined)
+    else signal.addEventListener('abort', () => resolve(undefined), { once: true })
+  })
 
 /** The plan as the model gave it, checked: one-line sub-questions (no repeats, at most MAX_SUBS) and source kinds. */
 export function checkPlan(raw: unknown): Plan | undefined {

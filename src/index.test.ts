@@ -68,7 +68,7 @@ function engine(hold: Hold) {
   return { adapter, prompts }
 }
 
-async function core(settings: Record<string, string | number | boolean> = {}, others: Extension[] = []) {
+async function core(settings: Record<string, string | number | boolean> = {}, others: Extension[] = [], { planHangs = false } = {}) {
   const garage = realpathSync(mkdtempSync(join(tmpdir(), 'kothar-deep-research-')))
   const env = { KOTHAR_ENGINE: 'fake', KOTHAR_GARAGE: garage, KOTHAR_WORK: join(garage, 'work'), KOTHAR_PORT: '0' }
   const hold: Hold = { on: false, releaseWorkers: [] }
@@ -77,6 +77,7 @@ async function core(settings: Record<string, string | number | boolean> = {}, ot
   let values: ExtensionValues = {}
   const extension: Extension = createDeepResearchExtension({
     complete: async (_host, request) => {
+      if (request.schema === PLAN_SCHEMA && planHangs) return new Promise<string>(() => {})
       if (request.schema === PLAN_SCHEMA) return JSON.stringify({ subQuestions: ['Which letter is first?', 'Which is second?'], sources: ['encyclopedias'] })
       if (request.schema === WRITE_SCHEMA) {
         return JSON.stringify({ summary: [{ text: 'Alpha is first', cites: ['F1'] }], sections: [{ heading: 'Order', points: [{ text: 'Alpha leads', cites: ['F1'] }] }], disagreements: [], confidence: { level: 'medium', why: 'One source' }, openQuestions: [] })
@@ -637,6 +638,19 @@ describe('Research in the chat', () => {
     const stopped = await card(t, space, runId)
     expect(stopped).toContain('Partial report')
     expect(stopped).toContain('Open report')
+  })
+
+  it('has Stop on its card while it plans, which ends it', async () => {
+    const t = await core({ depth: 'quick' }, [], { planHangs: true })
+    const space = t.create()
+    const done = t.callTool(space, 'Greek letters?')
+    const runId = readRunId(t.garage, space)
+    const planning = await card(t, space, runId)
+    expect(planning).toContain('"label":"Stop"')
+    expect(planning).toContain('Ends it before any research runs')
+    await act(t, space, runId, { name: 'stop' })
+    expect(await done).toMatchObject({ status: 'cancelled' })
+    expect(await card(t, space, runId)).toContain('Run again')
   })
 
   it('opens the plan in the card for Edit on the bar', async () => {
