@@ -686,7 +686,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
     }
   }
 
-  // The report pane: where and when the run ran, Beside chat, then the report (which starts with the question) or its
+  // The report pane: where and when the run ran, Open beside chat, then the report (which starts with the question) or its
   // evidence.
   const metaOf = (h: ExtensionHost, run: Run): ExtensionView => {
     const sources = sourceCount(run)
@@ -711,7 +711,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
             metaOf(h, run),
             {
               type: 'button',
-              label: 'Beside chat',
+              label: 'Open beside chat',
               action: { name: 'beside', value: { space: run.spaceId, run: run.id } },
               hint: 'Keep the report beside the chat',
             },

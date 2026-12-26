@@ -689,7 +689,7 @@ describe('Research in the chat', () => {
     await t.handle({ type: 'extension.panel.get', chatId: space, extension: 'deep-research', panel: 'history' })
     await until(() => panelView(t, space, 'history').includes('"type":"markdown"'))
     expect(panelView(t, space, 'history')).toContain('Greek letters?')
-    // Beside chat hands it to the dock, and the popup closes.
+    // Open beside chat hands it to the dock, and the popup closes.
     await t.handle({ type: 'extension.panel.action', chatId: space, extension: 'deep-research', panel: 'history', action: { name: 'beside', value: { space, run: runId } } })
     expect(t.messages).toContainEqual(expect.objectContaining({ type: 'extension.panel.show', chatId: space, panel: 'report', placement: 'dock' }))
     expect(t.messages).toContainEqual(expect.objectContaining({ type: 'extension.panel.close', chatId: space, panel: 'history' }))
