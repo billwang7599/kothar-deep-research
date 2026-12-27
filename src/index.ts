@@ -11,6 +11,7 @@ import type {
 } from '@kothar/extension-api'
 import { limitsFor, openResearch, planFromText, PROMPT_IDS, TEXT, type Investigation, type Outcome, type Ports } from './run.ts'
 import { byCount, byDate, byName, orderOf, saveOrder, sortRows, sortView, type Order } from './list-sort.ts'
+import { PdfPage } from './report.ts'
 import { titleOf } from './title.ts'
 import { ACTIVE, DEPTHS, DEPTH_LIMITS, moveToSpaceFolders, openStore, placesOf, type Depth, type Phase, type Run, type RunSummary, type StartedBy, type Store } from './store.ts'
 
@@ -165,6 +166,7 @@ export function reportFor(outcome: Outcome, run: Pick<Run, 'id' | 'question'>): 
   if (outcome.sources !== undefined) lines.push(`Sources cited: ${outcome.sources}.`)
   const place = outcome.report
   if (place) lines.push(place.kind === 'file' ? `Report saved as the file ${place.ref}` : `Report saved as the ${place.kind} “${place.title}”.`)
+  if (place?.instead) lines.push(place.instead)
   if (outcome.error) lines.push(outcome.error)
   if (outcome.summary) lines.push('', 'Summary:', outcome.summary)
   lines.push('', 'Tell the user what it found and where the report is.')
@@ -172,7 +174,7 @@ export function reportFor(outcome: Outcome, run: Pick<Run, 'id' | 'question'>): 
 }
 
 // Fetches a page as a browser would ask for it, for checking quotes: text only, cut at MAX_PAGE_BYTES.
-async function fetchPage(url: string, signal: AbortSignal) {
+export async function fetchPage(url: string, signal: AbortSignal) {
   const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS)
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, timeout]),
@@ -181,7 +183,8 @@ async function fetchPage(url: string, signal: AbortSignal) {
   })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const contentType = response.headers.get('content-type') ?? ''
-  if (/pdf|image|audio|video|octet-stream/i.test(contentType)) throw new Error(`Can't read ${contentType}`)
+  if (/pdf/i.test(contentType) || (/octet-stream/i.test(contentType) && /\.pdf$/i.test(new URL(url).pathname))) throw new PdfPage(`Can't read ${contentType}`)
+  if (/image|audio|video|octet-stream/i.test(contentType)) throw new Error(`Can't read ${contentType}`)
   const reader = response.body?.getReader()
   if (!reader) return { body: await response.text(), contentType }
   const chunks: Uint8Array[] = []
@@ -358,10 +361,9 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
 
   const placeText = (run: Run) => {
     if (!run.report) return undefined
-    const { kind, title, ref } = run.report
-    if (kind === 'artifact') return `Saved as the artifact “${title}”.`
-    if (kind === 'note') return `Saved as the note “${title}”.`
-    return `Saved as ${ref}.`
+    const { kind, title, ref, instead } = run.report
+    const saved = kind === 'file' ? `Saved as ${ref}.` : `Saved as the ${kind} “${title}”.`
+    return instead ? `${saved} ${instead}` : saved
   }
 
   const subDot = (run: Run, sub: number): ExtensionListItem['dot'] => {
@@ -425,9 +427,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
                   { type: 'text', text: `${sourceCount(run)} sources`, small: true, tone: 'muted' },
                 ],
               },
-              ...(run.phase === 'planning'
-                ? []
-                : [{ type: 'button' as const, label: 'Stop', variant: 'ghost' as const, action: { name: 'stop' }, hint: 'Writes a partial report' }]),
+              { type: 'button', label: 'Stop', variant: 'ghost', action: { name: 'stop' }, hint: stopHint(run) },
             ],
           },
           ...question,
@@ -473,6 +473,9 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
       ],
     }
   }
+
+  // While it plans, nothing has been found to write a report from.
+  const stopHint = (run: Pick<Run, 'phase'>) => (run.phase === 'planning' ? 'Ends it before any research runs' : 'Writes a partial report')
 
   // A run that failed, was stopped or whose plan was cancelled: it can run again, the same question at the same depth.
   const endedEarly = (run: Pick<Run, 'phase'>) => run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'cancelled'
@@ -678,12 +681,12 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
       ...(run.report
         ? { action: { name: 'read', value: ref } }
         : { action: { name: 'open', value: ref } }),
-      ...(active && run.phase !== 'awaiting' && { button: { label: 'Stop', action: { name: 'stop', value: ref }, hint: 'Writes a partial report' } }),
+      ...(active && run.phase !== 'awaiting' && { button: { label: 'Stop', action: { name: 'stop', value: ref }, hint: stopHint(run) } }),
       ...(endedEarly(run) && { button: { label: 'Run again', action: { name: 'again', value: ref }, hint: `Again, ${run.depth}` } }),
     }
   }
 
-  // The report pane: where and when the run ran, Beside chat, then the report (which starts with the question) or its
+  // The report pane: where and when the run ran, Open beside chat, then the report (which starts with the question) or its
   // evidence.
   const metaOf = (h: ExtensionHost, run: Run): ExtensionView => {
     const sources = sourceCount(run)
@@ -708,7 +711,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
             metaOf(h, run),
             {
               type: 'button',
-              label: 'Beside chat',
+              label: 'Open beside chat',
               action: { name: 'beside', value: { space: run.spaceId, run: run.id } },
               hint: 'Keep the report beside the chat',
             },

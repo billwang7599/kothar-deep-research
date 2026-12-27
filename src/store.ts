@@ -32,7 +32,10 @@ export type WorkerRecord = { chatId: string; sub: number; round: number; state: 
 // asking (agent).
 export type StartedBy = 'card' | 'bar' | 'you' | 'agent'
 
-export type ReportPlace = { kind: 'artifact' | 'note' | 'file'; title: string; ref: string }
+// Where the report was saved. ref: the artifact's name, the note's name or the file's path (an artifact saved before 1.0.4:
+// its title, with no version). version: the artifact's version that is this report. instead: why it isn't where it would
+// have gone first.
+export type ReportPlace = { kind: 'artifact' | 'note' | 'file'; title: string; ref: string; version?: number; instead?: string }
 
 export type Run = {
   id: string

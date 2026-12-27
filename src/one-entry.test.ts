@@ -92,10 +92,10 @@ it('reads a finished run’s report in the popup with one click', async () => {
   expect(reading(view)).toContain('# Variable fonts?')
   expect(selected(view)).toBe('Variable fonts?')
   expect(split(view).open).toBe(true)
-  expect(button(view, 'Beside chat')).toMatchObject({ action: { name: 'beside', value: { space: site, run: 'fonts' } } })
+  expect(button(view, 'Open beside chat')).toMatchObject({ action: { name: 'beside', value: { space: site, run: 'fonts' } } })
 })
 
-it('docks the report beside the chat with Beside chat, another space’s too, and closes the popup', async () => {
+it('docks the report beside the chat with Open beside chat, another space’s too, and closes the popup', async () => {
   const { site, trip, popup, dock, messages } = await twoSpaces()
   await popup(site, { name: 'folder', value: trip })
   await popup(site, { name: 'read', value: { space: trip, run: 'rail' } })

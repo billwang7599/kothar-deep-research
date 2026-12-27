@@ -31,6 +31,11 @@ export type Synthesis = {
   openQuestions: string[]
 }
 
+// Why a finding from a PDF is dropped: its text can't be read here to check the quote against.
+export const PDF_DROPPED = 'it’s a PDF, which Research can’t read to check the quote'
+/** Thrown for a page that turns out to be a PDF. */
+export class PdfPage extends Error {}
+
 export const MIN_QUOTE = 12
 export const MAX_QUOTE = 800
 
@@ -203,6 +208,8 @@ export type ReportInput = {
   // Points the synthesis made without a verified finding, and findings whose quote wasn't on their page.
   droppedPoints: number
   droppedFindings: number
+  // Findings quoting a PDF.
+  droppedPdfs?: number
 }
 
 /** The Markdown report, its short summary for the agent, and the sources it cites in order. */
@@ -254,6 +261,7 @@ export function writeReport(input: ReportInput): { markdown: string; summary: st
   out.push('## Confidence and open questions', '', `**Confidence: ${synthesis.confidence.level}.** ${synthesis.confidence.why}`.trim(), '')
   const dropped: string[] = []
   if (input.droppedFindings) dropped.push(`${input.droppedFindings} finding${input.droppedFindings === 1 ? '' : 's'} left out because the quote couldn't be found on its page`)
+  if (input.droppedPdfs) dropped.push(`${input.droppedPdfs} finding${input.droppedPdfs === 1 ? '' : 's'} left out because ${input.droppedPdfs === 1 ? 'it quotes a PDF' : 'they quote PDFs'}, which Research can't read to check`)
   if (input.droppedPoints) dropped.push(`${input.droppedPoints} statement${input.droppedPoints === 1 ? '' : 's'} left out for lack of a quoted source`)
   if (dropped.length) out.push(`${dropped.join('; ')}.`, '')
   if (synthesis.openQuestions.length) out.push('Open questions:', '', ...synthesis.openQuestions.map((q) => `- ${q}`), '')

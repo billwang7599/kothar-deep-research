@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path'
 import type { CompletionRequest, ExtensionHost, ExtensionStorage, ExtensionWait } from '@kothar/extension-api'
 import { until } from '@kothar/core/test-wait'
 import { afterEach, describe, expect, it } from 'vitest'
-import { limitsFor, openResearch, PLAN_SCHEMA, REVIEW_SCHEMA, WRITE_SCHEMA, type Investigation, type Limits } from './run.ts'
+import { limitsFor, openResearch, PLAN_SCHEMA, REVIEW_SCHEMA, TEXT, WRITE_SCHEMA, type Investigation, type Limits } from './run.ts'
+import { PdfPage } from './report.ts'
 import { openStore, type Run } from './store.ts'
 
 const cleanups: (() => void)[] = []
@@ -67,6 +68,8 @@ type Options = {
   // Which tools the space has, in fallback order.
   tools?: ('create_artifact' | 'write_note')[]
   writeFails?: boolean
+  // The model never answers the plan.
+  planHangs?: boolean
   limits?: Partial<Limits>
 }
 
@@ -90,16 +93,20 @@ function setup(options: Options = {}) {
     refresh: () => {},
     note: (_chatId: string, text: string, opts?: { card?: unknown }) => void notes.push({ text, card: opts?.card }),
     interrupt: () => {},
+    chat: (id: string) => ({ id, keepsContext: true }),
     chatStorage: () => storageAt(chatDir, 'chat'),
     async callTool(_chatId: string, name: string, input: Record<string, unknown>) {
+      const extension = { list_artifacts: 'create_artifact', list_notes: 'write_note' }[name]
+      if (extension && options.tools?.includes(extension as 'write_note')) return []
       if (!(options.tools ?? []).includes(name as 'write_note')) throw new Error(`No tool "${name}" is on for Space`)
       calls.push({ name, input })
-      return name === 'create_artifact' ? { id: 'research-q', title: input.title } : { saved: { name: input.name } }
+      return name === 'create_artifact' ? { name: 'research-q', title: input.title, version: 1 } : { saved: { name: input.name } }
     },
   } as unknown as ExtensionHost
   const store = openStore({ own: storageAt(join(dir, 'ext'), 'storage'), space: () => storageAt(chatDir, 'chat'), every: () => [] })
   const complete = async (request: CompletionRequest) => {
     requests.push(request)
+    if (request.schema === PLAN_SCHEMA && options.planHangs) return new Promise<string>(() => {})
     if (request.schema === PLAN_SCHEMA) return JSON.stringify({ subQuestions: options.plan ?? ['Sub A?', 'Sub B?', 'Sub C?'], sources: ['encyclopedias'] })
     if (request.schema === REVIEW_SCHEMA) return JSON.stringify({ gaps: options.gaps?.(reviews++) ?? [], contradictions: [] })
     if (request.schema === WRITE_SCHEMA) {
@@ -129,6 +136,8 @@ function setup(options: Options = {}) {
     return { reply: `<findings>${JSON.stringify({ findings })}</findings>`, ...(signal.aborted && { error: 'Interrupted' }) }
   }
   const fetchPage = async (url: string) => {
+    if (url === 'https://pdf.test/typed') throw new PdfPage('application/pdf')
+    if (url === 'https://pdf.test/untyped') return { body: '%PDF-1.7 Alpha is the first letter of the Greek alphabet', contentType: 'text/plain' }
     const body = PAGES[url]
     if (!body) throw new Error('HTTP 404')
     return { body, contentType: 'text/html' }
@@ -285,13 +294,45 @@ describe('a research run', () => {
   })
 })
 
+describe('what can’t be researched', () => {
+  it('says a finding was dropped for quoting a PDF, in the evidence and the report', async () => {
+    const reply = (prompt: string) => (prompt.includes('Sub A') ? [findingFor(0), findingFor(0, 'https://pdf.test/typed'), findingFor(0, 'https://pdf.test/untyped'), findingFor(0, 'https://gone.test/')] : [])
+    const t = setup({ limits: { rounds: 0 }, reply })
+    const { run, done } = t.begin()
+    await done
+    expect(run.findings.map((f) => f.dropped)).toEqual([
+      undefined,
+      'it’s a PDF, which Research can’t read to check the quote',
+      'it’s a PDF, which Research can’t read to check the quote',
+      'the page couldn’t be fetched to check the quote',
+    ])
+    const report = t.store.readReport('space', run.id)!
+    expect(report).toContain("2 findings left out because they quote PDFs, which Research can't read to check")
+    expect(report).toContain("1 finding left out because the quote couldn't be found on its page")
+  })
+
+  it('tells its subagents to quote web pages, not PDFs', () => {
+    expect(TEXT.workerHow).toContain('not PDFs')
+  })
+})
+
+it('stops at once while it plans, even if the model never answers', async () => {
+  const t = setup({ planHangs: true })
+  const { run, done } = t.begin()
+  expect(t.research.stop(run.id)).toBe(true)
+  expect(await done).toMatchObject({ status: 'cancelled' })
+  expect(run.phase).toBe('cancelled')
+  expect(t.asked).toEqual([])
+  expect(t.research.isLive(run.id)).toBe(false)
+})
+
 describe('where the report goes', () => {
   it('is an artifact when the Artifacts extension is on', async () => {
     const t = setup({ tools: ['create_artifact', 'write_note'], limits: { rounds: 0 } })
     const outcome = await t.begin().done
     expect(t.calls.map((c) => c.name)).toEqual(['create_artifact'])
     expect(t.calls[0]!.input).toMatchObject({ type: 'markdown', title: 'Greek letters?', content: expect.stringContaining('# Greek letters?') })
-    expect(outcome.report).toEqual({ kind: 'artifact', title: 'Greek letters?', ref: 'research-q' })
+    expect(outcome.report).toEqual({ kind: 'artifact', title: 'Greek letters?', ref: 'research-q', version: 1 })
   })
 
   it('is a note when only Notes is on', async () => {
