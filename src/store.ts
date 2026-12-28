@@ -88,6 +88,9 @@ export const summaryOf = (run: Run): RunSummary => ({
   ...((run.summary !== undefined || run.report) && { report: true as const }),
 })
 
+/** A run that finished with nothing a quote backs: it has no report. (A report that couldn't be saved left a summary.) */
+export const foundNothing = (run: Run | RunSummary) => run.phase === 'done' && !run.report && !('summary' in run && run.summary !== undefined)
+
 const sameSummary = (a: RunSummary | undefined, b: RunSummary) => a !== undefined && JSON.stringify(a) === JSON.stringify(b)
 
 // The folder in a space's own storage that holds its runs.

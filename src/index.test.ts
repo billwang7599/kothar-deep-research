@@ -420,6 +420,8 @@ describe('the deep_research tool', () => {
     const done = t.callTool(space, 'Greek letters?')
     await until(() => t.hold.releaseWorkers.length === 2)
     const runId = readRunId(t.garage, space)
+    t.hold.releaseWorkers.shift()!()
+    await until(() => foundSome(t.garage, space, runId))
     await t.handle({ type: 'extension.panel.action', chatId: space, extension: 'deep-research', panel: 'history', action: { name: 'stop', value: { space, run: runId } } })
     const outcome = await done
     expect(outcome.status).toBe('partial')
@@ -437,6 +439,10 @@ function readRunId(garage: string, space: string): string {
   const dir = join(garage, 'chats', space, 'deep-research')
   return readdirSync(dir).find((name) => name.endsWith('.json'))!.slice(0, -'.json'.length)
 }
+
+// A run's saved record has a finding whose quote was checked.
+const foundSome = (garage: string, space: string, runId: string) =>
+  (JSON.parse(readFileSync(join(garage, 'chats', space, 'deep-research', `${runId}.json`), 'utf8')) as { findings: { verified: boolean }[] }).findings.some((f) => f.verified)
 
 describe('research in the background', () => {
   type Started = { status: string; run: string; question: string; note: string }
@@ -633,6 +639,8 @@ describe('Research in the chat', () => {
     const done = t.callTool(space, 'Greek letters?')
     await until(() => t.hold.releaseWorkers.length === 2)
     const runId = readRunId(t.garage, space)
+    t.hold.releaseWorkers.shift()!()
+    await until(() => foundSome(t.garage, space, runId))
     await act(t, space, runId, { name: 'stop' })
     expect(await done).toMatchObject({ status: 'partial' })
     const stopped = await card(t, space, runId)

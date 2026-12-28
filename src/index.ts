@@ -9,11 +9,11 @@ import type {
   ExtensionView,
   TurnSummary,
 } from '@kothar/extension-api'
-import { limitsFor, openResearch, planFromText, PROMPT_IDS, TEXT, type Investigation, type Outcome, type Ports } from './run.ts'
+import { limitsFor, nothingFound, openResearch, planFromText, PROMPT_IDS, TEXT, type Investigation, type Outcome, type Ports } from './run.ts'
 import { byCount, byDate, byName, orderOf, saveOrder, sortRows, sortView, type Order } from './list-sort.ts'
 import { PdfPage } from './report.ts'
 import { titleOf } from './title.ts'
-import { ACTIVE, DEPTHS, DEPTH_LIMITS, moveToSpaceFolders, openStore, placesOf, type Depth, type Phase, type Run, type RunSummary, type StartedBy, type Store } from './store.ts'
+import { ACTIVE, DEPTHS, DEPTH_LIMITS, foundNothing, moveToSpaceFolders, openStore, placesOf, type Depth, type Phase, type Run, type RunSummary, type StartedBy, type Store } from './store.ts'
 
 export * from './report.ts'
 export * from './run.ts'
@@ -66,6 +66,9 @@ export function phaseText(run: Run): string {
   const total = run.round === 0 ? run.subQuestions.length : Math.max(round.length, done)
   return `Researching ${done} of ${total}`
 }
+
+/** How a run that's over ended, as its card, its page and its row say it. */
+const endedAs = (run: Run | RunSummary) => (foundNothing(run) ? 'Found nothing' : PHASE_LABELS[run.phase])
 
 const sourceCount = (run: Run) => Object.keys(run.sources).length
 
@@ -160,6 +163,10 @@ export function reportFor(outcome: Outcome, run: Pick<Run, 'id' | 'question'>): 
   }
   if (outcome.status === 'cancelled') {
     lines.push(`It didn’t finish: ${outcome.error ?? 'it stopped before any research ran'}. Tell the user, and offer to try again.`)
+    return lines.join('\n')
+  }
+  if (outcome.status === 'nothing') {
+    lines.push(`It finished with no report. ${outcome.summary} Tell the user, and offer to try again or to ask it another way.`)
     return lines.join('\n')
   }
   lines.push(outcome.status === 'partial' ? 'It finished with a partial report (it stopped early or hit its budget).' : 'It finished.')
@@ -445,8 +452,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
       ? run.partial
         ? [{ type: 'badge', text: 'Partial report', tone: 'warning' }]
         : []
-      : [{ type: 'badge', text: PHASE_LABELS[run.phase], tone: run.phase === 'failed' ? 'error' : 'muted' }]
-    const link = run.error ? settingsLinkOf(run.error) : undefined
+      : [endBadge(run)]
     return {
       type: 'stack',
       gap: 'tight',
@@ -455,21 +461,20 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
           type: 'row',
           justify: 'between',
           children: [
-            { type: 'row', children: [...badge, { type: 'text', text: `${sources} source${sources === 1 ? '' : 's'} · ${duration(run)}`, small: true, tone: 'muted' }] },
+            { type: 'row', children: [...badge, { type: 'text', text: [!foundNothing(run) && `${sources} source${sources === 1 ? '' : 's'}`, duration(run)].filter(Boolean).join(' · '), small: true, tone: 'muted' }] },
             {
               type: 'row',
               justify: 'end',
               children: [
                 ...(report ? [{ type: 'button' as const, label: 'Open report', variant: 'primary' as const, action: { name: 'report' } }] : []),
-                ...(endedEarly(run) ? [againButton(run, { name: 'again' }, report ? 'normal' : 'primary')] : []),
+                ...(canRunAgain(run) ? [againButton(run, { name: 'again' }, report ? 'normal' : 'primary')] : []),
                 runMenu(run),
               ],
             },
           ],
         },
         ...question,
-        ...(run.error ? [{ type: 'text' as const, text: run.error, tone: 'error' as const, small: true }] : []),
-        ...(link ? [link] : []),
+        ...(report ? errorOf(run) : whyNoReport(run)),
       ],
     }
   }
@@ -477,8 +482,30 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
   // While it plans, nothing has been found to write a report from.
   const stopHint = (run: Pick<Run, 'phase'>) => (run.phase === 'planning' ? 'Ends it before any research runs' : 'Writes a partial report')
 
-  // A run that failed, was stopped or whose plan was cancelled: it can run again, the same question at the same depth.
-  const endedEarly = (run: Pick<Run, 'phase'>) => run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'cancelled'
+  const endBadge = (run: Run): ExtensionView => ({ type: 'badge', text: endedAs(run), tone: run.phase === 'failed' ? 'error' : foundNothing(run) ? 'warning' : 'muted' })
+
+  // What went wrong, with a link to the place in Settings it names.
+  const errorOf = (run: Run): ExtensionView[] => {
+    if (!run.error) return []
+    const link = settingsLinkOf(run.error)
+    return [{ type: 'text', text: run.error, tone: 'error', small: true }, ...(link ? [link] : [])]
+  }
+
+  // Why a run has no report, in its card and on its page.
+  const whyNoReport = (run: Run): ExtensionView[] => {
+    if (run.error) return errorOf(run)
+    const quiet = (text: string): ExtensionView[] => [{ type: 'text', text, tone: 'muted', small: true }]
+    if (foundNothing(run)) return quiet(`${nothingFound(run)} Try again, or ask it another way.`)
+    if (ACTIVE.includes(run.phase)) return quiet('It’s still running. Its report shows here once it’s written.')
+    if (run.phase === 'failed') return quiet('It failed without saying why.')
+    if (run.phase === 'cancelled') return quiet('It ended before any research ran.')
+    if (run.phase === 'stopped' && !run.findings.some((f) => f.verified)) return quiet(`${run.partial ?? 'It was stopped.'} Nothing had been found yet.`)
+    return quiet('This research has no report.')
+  }
+
+  // A run that failed, found nothing, was stopped or whose plan was cancelled: it can run again, the same question at the
+  // same depth.
+  const canRunAgain = (run: Run | RunSummary) => run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'cancelled' || foundNothing(run)
   const againButton = (run: Pick<Run, 'depth'>, action: ExtensionAction, variant: 'normal' | 'primary' | 'ghost'): ExtensionView => ({
     type: 'button',
     label: 'Run again',
@@ -523,7 +550,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
   const reportView = (run: Run, evidence: boolean, meta?: ExtensionView): ExtensionView => {
     const report = store?.readReport(run.spaceId, run.id)
     const where = placeText(run)
-    const badge = evidence || run.partial ? [{ type: 'badge' as const, text: evidence ? 'Evidence' : 'Partial report', tone: evidence ? ('muted' as const) : ('warning' as const) }] : []
+    const badge = !report && !evidence ? (ACTIVE.includes(run.phase) ? [] : [endBadge(run)]) : evidence || run.partial ? [{ type: 'badge' as const, text: evidence ? 'Evidence' : 'Partial report', tone: evidence ? ('muted' as const) : ('warning' as const) }] : []
     const top: ExtensionView = {
       type: 'row',
       justify: 'between',
@@ -548,8 +575,12 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
         },
       ],
     }
+    if (!evidence && !report) {
+      const again = againButton(run, { name: 'again', value: { space: run.spaceId, run: run.id } }, 'primary')
+      return { type: 'stack', children: [top, ...headOf(run.question), ...whyNoReport(run), ...(canRunAgain(run) ? [{ type: 'row' as const, justify: 'start' as const, children: [again] }] : [])] }
+    }
     if (!evidence) {
-      return { type: 'stack', children: [top, ...(where ? [{ type: 'text' as const, text: where, tone: 'muted' as const, small: true }] : []), ...(report ? [...headOf(run.question), { type: 'markdown' as const, text: bodyOf(report) }] : [{ type: 'empty' as const, text: 'This research has no report.' }])] }
+      return { type: 'stack', children: [top, ...(where ? [{ type: 'text' as const, text: where, tone: 'muted' as const, small: true }] : []), ...headOf(run.question), { type: 'markdown', text: bodyOf(report!) }] }
     }
     const items: ExtensionListItem[] = run.findings.map((f) => ({
       key: f.id,
@@ -651,6 +682,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
 
   const statusOf = (run: RunSummary): { text: string; tone: ExtensionListItem['dot'] } => {
     if (ACTIVE.includes(run.phase)) return { text: PHASE_LABELS[run.phase], tone: 'accent' }
+    if (foundNothing(run)) return { text: endedAs(run), tone: 'warning' }
     if (run.phase === 'done') return run.partial ? { text: 'Partial', tone: 'warning' } : { text: 'Done', tone: 'success' }
     if (run.phase === 'failed') return { text: 'Failed', tone: 'error' }
     return { text: PHASE_LABELS[run.phase], tone: 'muted' }
@@ -682,7 +714,7 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
         ? { action: { name: 'read', value: ref } }
         : { action: { name: 'open', value: ref } }),
       ...(active && run.phase !== 'awaiting' && { button: { label: 'Stop', action: { name: 'stop', value: ref }, hint: stopHint(run) } }),
-      ...(endedEarly(run) && { button: { label: 'Run again', action: { name: 'again', value: ref }, hint: `Again, ${run.depth}` } }),
+      ...(canRunAgain(run) && { button: { label: 'Run again', action: { name: 'again', value: ref }, hint: `Again, ${run.depth}` } }),
     }
   }
 
@@ -1193,6 +1225,12 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
           const shown = docked.get(spaceOf(context.host, chat.id))
           if (action.name === 'podcast') makePodcast(context.host, action.value)
           if (shown && (action.name === 'report' || action.name === 'evidence') && action.value === shown.run) shown.evidence = action.name === 'evidence'
+          if (shown && action.name === 'again') {
+            // The page goes on with the new run, whose card in the chat may ask to start it.
+            const next = runAgain(context.host, context, { space: shown.space, run: shown.run })
+            docked.set(spaceOf(context.host, chat.id), { ...next, evidence: false })
+            openRun(context.host, chat.id, next)
+          }
         },
       },
       {
