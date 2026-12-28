@@ -706,6 +706,8 @@ export function createDeepResearchExtension(options: DeepResearchOptions = {}): 
     return {
       key: `${run.spaceId}/${run.id}`,
       label,
+      // In the narrow list, Run again and Stop go under the title rather than squeeze it into a column.
+      wrap: true,
       ...(marks.length && { marks }),
       detail: [status.text, where, whenOf(h, run.startedAt)].filter(Boolean).join(' · '),
       dot: status.tone,

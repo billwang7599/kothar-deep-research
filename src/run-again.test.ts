@@ -71,6 +71,8 @@ it('gives failed and stopped rows in Research a Run again that opens the new run
   seedFailed(t.garage, t.site, 'old')
   const view = await t.popup(t.site)
   const row = nodeOf(view, 'list')!.items.find((i) => i.key === `${t.site}/old`)!
+  // In the popup's narrow list the button goes under the title, which keeps the row's width.
+  expect(row.wrap).toBe(true)
   expect(row.button).toMatchObject({ label: 'Run again', action: { name: 'again', value: { space: t.site, run: 'old' } } })
   // A failed row with no report opens its card in the chat.
   expect(row.action).toMatchObject({ name: 'open' })

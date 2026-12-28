@@ -1,6 +1,7 @@
 // A research run's short title, from its question alone (no model call): the question's first sentence, with the
-// asking ("Can you research…", "Please…") taken off, cut to a few whole words. Never cut mid-word: a single word longer
-// than the limit is kept whole. Its full question shows under it as quieter text.
+// asking ("Can you research…", "Please…") taken off, cut to a few whole words. A single word longer than the limit is
+// kept whole; one after others, such as a link, is cut with … when leaving it out would leave next to no title. Its full
+// question shows under it as quieter text.
 
 export const TITLE_CHARS = 48
 
@@ -19,6 +20,8 @@ const TRAILING = new Set([
   'versus', 'about', 'as', 'is', 'are', 'was', 'were', 'be', 'that', 'which', 'who', 'than', 'their', 'its', 'my', 'our',
   'your', 'between', 'over', 'under', 'per', 'via', 'when', 'where', 'how', 'what', 'why', 'if', 'whether',
 ])
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 export function titleOf(question: string, max = TITLE_CHARS): string {
   const line = question.replace(/\s+/g, ' ').trim()
@@ -49,12 +52,18 @@ export function titleOf(question: string, max = TITLE_CHARS): string {
     kept.push(word)
   }
   const cut = kept.length < words.length
+  // Less than half the title used: the next word is what's too long, and it's likely what the question is about.
+  const used = kept.join(' ').length
+  if (cut && used < max / 2) {
+    const part = words[kept.length]!.slice(0, max - used - 2).replace(/[\uD800-\uDBFF]$/, '')
+    return capital(`${kept.join(' ')} ${part}…`)
+  }
   if (cut) {
     while (kept.length > 1 && TRAILING.has(kept[kept.length - 1]!.toLowerCase().replace(/[,;:]+$/, ''))) kept = kept.slice(0, -1)
   }
   const title = kept.join(' ').replace(/[,;:—–-]+$/, '').trim()
   // A question kept whole keeps its question mark; a cut one reads as a title.
   const whole = !cut && sentence === line && /\?$/.test(line) && text === sentence.replace(/[?!.,;:]+$/, '').trim()
-  const out = title.charAt(0).toUpperCase() + title.slice(1)
+  const out = capital(title)
   return whole ? `${out}?` : out
 }
