@@ -36,6 +36,15 @@ describe('a research run’s short title', () => {
     expect(titleOf(`${word} explained`)).toBe(word)
   })
 
+  it('shows the start of a very long word rather than stop at the few before it', () => {
+    const long = titleOf(`What is the averyverylongunbrokenquestionword${'abcdefghij'.repeat(12)} compared with other approaches?`)
+    expect(long).toBe('What is the averyverylongunbrokenquestionwordab…')
+    expect(long).toHaveLength(TITLE_CHARS)
+    expect(titleOf('Summarise https://example.com/a/very/long/path/to/some/page/about/heat-pumps for me')).toBe('Summarise https://example.com/a/very/long/path/…')
+    // A surrogate pair is never cut in half.
+    expect(titleOf(`Meaning of ${'😀'.repeat(40)} today`)).toMatch(/^Meaning of (?:😀)+…$/u)
+  })
+
   it('never comes back empty', () => {
     expect(titleOf('   ')).toBe('Research')
     expect(titleOf('Please?')).toBe('Please?')
