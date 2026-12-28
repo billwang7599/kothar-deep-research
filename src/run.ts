@@ -47,13 +47,21 @@ export type StartSpec = { chatId: string; spaceId: string; question: string; dep
 export type Decision = { start: true; plan?: Plan; by?: StartedBy } | { start: false }
 
 export type Outcome = {
-  status: 'done' | 'partial' | 'cancelled' | 'failed'
+  // nothing: it finished, and no finding was backed by a quote, so there's no report.
+  status: 'done' | 'partial' | 'nothing' | 'cancelled' | 'failed'
   question: string
   summary?: string
   report?: ReportPlace
   sources?: number
   error?: string
   run: string
+}
+
+/** Why a run that finished has no report: what its subagents came back with. */
+export function nothingFound(run: Pick<Run, 'findings'>): string {
+  const n = run.findings.length
+  if (!n) return 'Its subagents found nothing they could quote, so there’s no report.'
+  return `${n === 1 ? 'One finding' : `${n} findings`} came back, but no quote could be confirmed on its page, so there’s no report.`
 }
 
 /** The run's limits: the depth's, with the user's caps (0: the depth's own) applied. */
@@ -391,17 +399,31 @@ export function openResearch(ports: Ports) {
     return checkSynthesis(parseJson(text), run.findings)
   }
 
+  // Ends a run with nothing a quote backs. An empty report would look like an answer, so none is written or saved.
+  const finishEmpty = (entry: Live): Outcome => {
+    const { run } = entry
+    const error = run.workers.every((w) => w.state === 'failed') ? run.workers.find((w) => w.error)?.error : undefined
+    if (!entry.stopped && error) throw new Error(`Its subagents failed: ${error}`)
+    run.phase = entry.stopped ? 'stopped' : 'done'
+    run.endedAt = host.now().toISOString()
+    save(run)
+    live.delete(run.id)
+    const over = { question: run.question, run: run.id }
+    return entry.stopped ? { status: 'cancelled', ...over, error: `${entry.stopped} Nothing had been found yet` } : { status: 'nothing', ...over, summary: nothingFound(run) }
+  }
+
   // Writes and saves the report from what was found, and ends the run.
   const finish = async (entry: Live): Promise<Outcome> => {
     const { run } = entry
     if (entry.stopped) run.partial = entry.stopped
+    if (!run.findings.some((f) => f.verified)) return finishEmpty(entry)
     run.phase = 'writing'
     save(run)
     let checked: { synthesis: Synthesis; dropped: number }
     try {
       if (entry.stopped) throw new Error('stopped')
       checked = await synthesize(run)
-      if (!checked.synthesis.sections.length && run.findings.some((f) => f.verified)) throw new Error('nothing kept')
+      if (!checked.synthesis.sections.length) throw new Error('nothing kept')
     } catch {
       checked = { synthesis: plainSynthesis(run.subQuestions, run.findings), dropped: 0 }
     }

@@ -6,7 +6,7 @@ import { until } from '@kothar/core/test-wait'
 import { afterEach, describe, expect, it } from 'vitest'
 import { limitsFor, openResearch, PLAN_SCHEMA, REVIEW_SCHEMA, TEXT, WRITE_SCHEMA, type Investigation, type Limits } from './run.ts'
 import { PdfPage } from './report.ts'
-import { openStore, type Run } from './store.ts'
+import { foundNothing, openStore, type Run } from './store.ts'
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -63,6 +63,8 @@ type Options = {
   gaps?: (round: number) => string[]
   // What a worker replies for a prompt (the sub-question is in it).
   reply?: (prompt: string) => object[]
+  // A worker fails with this.
+  workerError?: string
   // How long a worker takes, ms.
   workerMs?: number
   // Which tools the space has, in fallback order.
@@ -133,7 +135,7 @@ function setup(options: Options = {}) {
     running--
     const sub = Number(prompt.match(/Sub (\w)/)?.[1]?.charCodeAt(0) ?? 65) - 65
     const findings = options.reply ? options.reply(prompt) : [findingFor(sub)]
-    return { reply: `<findings>${JSON.stringify({ findings })}</findings>`, ...(signal.aborted && { error: 'Interrupted' }) }
+    return { reply: `<findings>${JSON.stringify({ findings })}</findings>`, ...((signal.aborted || options.workerError) && { error: options.workerError ?? 'Interrupted' }) }
   }
   const fetchPage = async (url: string) => {
     if (url === 'https://pdf.test/typed') throw new PdfPage('application/pdf')
@@ -291,6 +293,51 @@ describe('a research run', () => {
     const report = t.store.readReport('space', run.id)!
     expect(report).toContain('## Sub A?')
     expect(report).toContain('**Confidence: low.**')
+  })
+})
+
+describe('a run that finds nothing', () => {
+  const tools: Options['tools'] = ['create_artifact', 'write_note']
+
+  it('says so, and writes and saves no report', async () => {
+    const t = setup({ reply: () => [], tools, limits: { rounds: 0 } })
+    const { run, done } = t.begin()
+    expect(await done).toEqual({ status: 'nothing', question: 'Greek letters?', run: run.id, summary: 'Its subagents found nothing they could quote, so there’s no report.' })
+    expect(t.calls).toEqual([])
+    expect(t.store.readReport('space', run.id)).toBeUndefined()
+    expect(foundNothing(t.store.read('space', run.id)!)).toBe(true)
+    expect(foundNothing(t.store.list('space')[0]!)).toBe(true)
+    expect(t.requests.filter((r) => r.schema === WRITE_SCHEMA)).toEqual([])
+  })
+
+  it('counts findings whose quote isn’t on the page as nothing', async () => {
+    const t = setup({ plan: ['Sub A?'], reply: () => [findingFor(0, 'https://a.test/', 'These words are nowhere on that page')], tools, limits: { rounds: 0 } })
+    expect(await t.begin().done).toMatchObject({ status: 'nothing', summary: 'One finding came back, but no quote could be confirmed on its page, so there’s no report.' })
+    expect(t.calls).toEqual([])
+  })
+
+  it('saves no empty partial report when stopped before anything was found', async () => {
+    const t = setup({ reply: () => [], tools, workerMs: 10_000, limits: { rounds: 0 } })
+    const { run, done } = t.begin()
+    await until(() => t.asked.length > 0)
+    t.research.stop(run.id)
+    expect(await done).toMatchObject({ status: 'cancelled', error: 'You stopped it. Nothing had been found yet' })
+    expect(t.store.read('space', run.id)).toMatchObject({ phase: 'stopped', partial: 'You stopped it.' })
+    expect(t.calls).toEqual([])
+  })
+
+  it('fails with the reason when every subagent failed', async () => {
+    const t = setup({ reply: () => [], workerError: 'You’re signed out of the engine.', tools, limits: { rounds: 0 } })
+    const { run, done } = t.begin()
+    expect(await done).toMatchObject({ status: 'failed', error: 'Its subagents failed: You’re signed out of the engine.' })
+    expect(t.store.read('space', run.id)).toMatchObject({ phase: 'failed' })
+    expect(t.calls).toEqual([])
+  })
+
+  it('knows a report that couldn’t be saved from no report', () => {
+    const run = { phase: 'done', findings: [] } as unknown as Run
+    expect(foundNothing(run)).toBe(true)
+    expect(foundNothing({ ...run, summary: 'S', error: 'The report couldn’t be saved: disk full' })).toBe(false)
   })
 })
 
